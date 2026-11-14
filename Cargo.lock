@@ -1126,7 +1126,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 [[package]]
 name = "nix-types"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#8d145ee08947467b6a00fc6b9a6bfdc174958c7b"
+source = "git+https://github.com/sub60/endpoints.git#1baf56697587ce9ac33276d57744bc9db6915228"
 dependencies = [
  "base64",
  "cauchy",
@@ -1565,6 +1565,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1699,6 +1705,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_urlencoded"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d3491c14715ca2294c4d6a88f15e84739788c1d030eed8c110436aafdaa2f3fd"
+dependencies = [
+ "form_urlencoded",
+ "itoa",
+ "ryu",
+ "serde",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1796,7 +1814,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "sub60-endpoints"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#8d145ee08947467b6a00fc6b9a6bfdc174958c7b"
+source = "git+https://github.com/sub60/endpoints.git#1baf56697587ce9ac33276d57744bc9db6915228"
 dependencies = [
  "sub60-endpoints-api",
  "sub60-endpoints-cache",
@@ -1806,7 +1824,7 @@ dependencies = [
 [[package]]
 name = "sub60-endpoints-api"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#8d145ee08947467b6a00fc6b9a6bfdc174958c7b"
+source = "git+https://github.com/sub60/endpoints.git#1baf56697587ce9ac33276d57744bc9db6915228"
 dependencies = [
  "derive_more",
  "http",
@@ -1820,8 +1838,9 @@ dependencies = [
 [[package]]
 name = "sub60-endpoints-cache"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#8d145ee08947467b6a00fc6b9a6bfdc174958c7b"
+source = "git+https://github.com/sub60/endpoints.git#1baf56697587ce9ac33276d57744bc9db6915228"
 dependencies = [
+ "bytes",
  "cauchy",
  "derive_more",
  "http",
@@ -1837,8 +1856,9 @@ dependencies = [
 [[package]]
 name = "sub60-endpoints-common"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#8d145ee08947467b6a00fc6b9a6bfdc174958c7b"
+source = "git+https://github.com/sub60/endpoints.git#1baf56697587ce9ac33276d57744bc9db6915228"
 dependencies = [
+ "bytes",
  "cauchy",
  "const_format",
  "derive_more",
@@ -1847,6 +1867,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "smol_str",
  "sub60-endpoints-macros",
 ]
@@ -1854,7 +1875,7 @@ dependencies = [
 [[package]]
 name = "sub60-endpoints-macros"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#8d145ee08947467b6a00fc6b9a6bfdc174958c7b"
+source = "git+https://github.com/sub60/endpoints.git#1baf56697587ce9ac33276d57744bc9db6915228"
 dependencies = [
  "proc-macro2",
  "quote",

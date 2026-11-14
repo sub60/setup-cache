@@ -4,11 +4,19 @@ use core::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use reqwest::StatusCode;
-use sub60_endpoints::Endpoint as _;
+use sub60_endpoints::Endpoint;
 use sub60_endpoints::api::auth_github_actions_token;
+use sub60_endpoints::body::{Json, WithMessage};
+use sub60_endpoints::response::{
+    Decode,
+    DecodeError,
+    Statuses,
+    WithStatus,
+    WithStatusOf,
+};
 
 use crate::context;
-use crate::real_cache::ResponseBodySuffix;
+use crate::real_cache::{ResponseBodySuffix, read_response};
 use crate::token::{InvalidTokenError, Token};
 
 const API_ORIGIN: &str = "https://api.sub60.dev";
@@ -84,10 +92,10 @@ pub(crate) enum FetchTokenError {
         body = ResponseBodySuffix(body),
     )]
     ExchangeResponse { status: StatusCode, body: String },
-    #[display(
-        "couldn't parse the token the job's OIDC token was exchanged for"
-    )]
-    ParseExchange(#[source] serde_json::Error),
+    #[display("the API refused to exchange the job's OIDC token: {_0}")]
+    Rejected(auth_github_actions_token::Error),
+    #[display("couldn't decode the response exchanging the job's OIDC token")]
+    DecodeExchange(#[source] DecodeError),
     #[display("the cache gave an invalid token")]
     InvalidToken(#[source] InvalidTokenError),
 }
@@ -200,15 +208,26 @@ impl GitHubActions {
             .await
             .map_err(FetchTokenError::Exchange)?;
 
-        let status = response.status();
+        let (parts, body) =
+            read_response(response).await.map_err(FetchTokenError::Exchange)?;
 
-        let body = response.text().await.map_err(FetchTokenError::Exchange)?;
-
-        if !status.is_success() {
-            return Err(FetchTokenError::ExchangeResponse { status, body });
+        match Result::<
+            <auth_github_actions_token::Endpoint as Endpoint>::Response,
+            <auth_github_actions_token::Endpoint as Endpoint>::Error,
+        >::decode(&parts, &body)
+        {
+            Ok(Ok(WithStatus(Json(response)))) => Ok(response),
+            Ok(Err(WithStatusOf(Json(WithMessage(error))))) => {
+                Err(FetchTokenError::Rejected(error))
+            },
+            Err(DecodeError::Status(status)) => {
+                Err(FetchTokenError::ExchangeResponse {
+                    status,
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                })
+            },
+            Err(err) => Err(FetchTokenError::DecodeExchange(err)),
         }
-
-        serde_json::from_str(&body).map_err(FetchTokenError::ParseExchange)
     }
 }
 
@@ -222,8 +241,9 @@ impl FetchTokenError {
                 status.is_server_error()
                     || *status == StatusCode::TOO_MANY_REQUESTS
             },
+            Self::Rejected(error) => error.status().is_server_error(),
             Self::ParseOidcToken(_)
-            | Self::ParseExchange(_)
+            | Self::DecodeExchange(_)
             | Self::InvalidToken(_) => false,
         }
     }
