@@ -19,7 +19,7 @@ flume = { version = "0.12" }
 futures = { version = "0.3" }
 http = "1"
 memchr = "2"
-nix-types = { git = "https://github.com/sub60/endpoints.git" }
+nix-types = { git = "https://github.com/sub60/types.git" }
 nixb = { git = "https://github.com/noib3/nixb", branch = "store-path-info", features = [
   "nix-2-35",
   "store",
@@ -31,10 +31,9 @@ serde_json = "1"
 sha2 = "0.11"
 smallvec = "1"
 smol_str = "0.3"
-sub60-endpoints = { git = "https://github.com/sub60/endpoints.git", features = [
-  "api",
-  "cache",
-] }
+sub60-endpoints-api = { git = "https://github.com/sub60/endpoints.git" }
+sub60-endpoints-cache = { git = "https://github.com/sub60/endpoints.git" }
+sub60-types = { git = "https://github.com/sub60/types.git" }
 tempfile = "3"
 tokio = { version = "1", default-features = false, features = [
   "fs",

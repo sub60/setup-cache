@@ -30,7 +30,7 @@ use nix_types::{
 use pin_project_lite::pin_project;
 use sha2::{Digest, Sha256};
 use smallvec::SmallVec;
-use sub60_endpoints::cache::nar_multiparts_complete;
+use sub60_endpoints_cache::nar_multiparts_complete;
 
 use crate::context::{
     Cache,

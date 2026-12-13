@@ -11,9 +11,9 @@ use nix_types::{
     StoreHash,
 };
 use sha2::{Digest, Sha256};
-use sub60_endpoints::body::Json;
-use sub60_endpoints::cache::nar_multiparts_complete;
-use sub60_endpoints::response::WithStatus;
+use sub60_endpoints_cache::nar_multiparts_complete;
+use sub60_types::body::Json;
+use sub60_types::response::WithStatus;
 
 use crate::context::Cache;
 use crate::protocol::StoreDir;

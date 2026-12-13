@@ -13,9 +13,8 @@ use http::response::Parts;
 use nix_types::{NarFileName, NarInfo, NarInfoFileName, StoreHash};
 use reqwest::{Method, StatusCode, header};
 use smallvec::SmallVec;
-use sub60_endpoints::body::Json;
-use sub60_endpoints::cache::{
-    Etag,
+use sub60_endpoints_cache::nar_multiparts_complete::Etag;
+use sub60_endpoints_cache::{
     missing_narinfos,
     nar_multiparts,
     nar_multiparts_complete,
@@ -23,8 +22,9 @@ use sub60_endpoints::cache::{
     nar_put,
     narinfo_put,
 };
-use sub60_endpoints::response::{Decode, DecodeError, WithStatus};
-use sub60_endpoints::{AccountName, CacheName, Endpoint};
+use sub60_types::body::Json;
+use sub60_types::response::{Decode, DecodeError, WithStatus};
+use sub60_types::{AccountName, CacheName, Endpoint};
 
 use crate::async_read_ext::AsyncReadExt;
 use crate::context;
@@ -175,7 +175,7 @@ impl RealCache {
             .client
             .post(url.clone())
             .header(header::AUTHORIZATION, token.authorization())
-            .json(&nar_multiparts_complete::RequestBody { etags });
+            .json(&nar_multiparts_complete::Request { etags });
 
         send::<nar_multiparts_complete::Endpoint>(request, url).await
     }

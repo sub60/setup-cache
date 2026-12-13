@@ -119,11 +119,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1793349080,
-        "narHash": "sha256-2nYd8td256y15OILf3r0SsJdejnVdHEuuMbLimnUY/U=",
+        "lastModified": 1794586127,
+        "narHash": "sha256-UbhvVjiTr5/qR+Uyl5o8K3iihgDthLGLcdqKetdvEG0=",
         "ref": "refs/heads/main",
-        "rev": "d88a2bc1e1f42cf64b9ca132cb6f061c667a80ca",
-        "revCount": 638,
+        "rev": "193b697a3abaeb105a54c2513323ce13bac2a29c",
+        "revCount": 640,
         "type": "git",
         "url": "ssh://git@github.com/noib3/nix-jettison.git"
       },

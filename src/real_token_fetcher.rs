@@ -4,10 +4,10 @@ use core::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use reqwest::StatusCode;
-use sub60_endpoints::Endpoint;
-use sub60_endpoints::api::auth_github_actions_token;
-use sub60_endpoints::body::{Json, WithMessage};
-use sub60_endpoints::response::{
+use sub60_endpoints_api::auth_github_actions_token;
+use sub60_types::Endpoint;
+use sub60_types::body::{Json, WithMessage};
+use sub60_types::response::{
     Decode,
     DecodeError,
     Statuses,
