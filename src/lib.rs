@@ -1,6 +1,7 @@
 #[cfg(not(feature = "sub60-cache"))]
 mod any_cache;
 mod async_read_ext;
+mod client;
 mod context;
 mod event_loop;
 mod nar;

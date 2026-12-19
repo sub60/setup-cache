@@ -4,9 +4,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::{Arc, PoisonError, RwLock};
-
-use http::HeaderValue;
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard};
 
 /// A token requests to the cache are authenticated with.
 #[derive(Clone)]
@@ -21,27 +19,18 @@ pub(crate) struct SharedToken(Arc<RwLock<Token>>);
 pub struct InvalidTokenError;
 
 impl Token {
-    /// Returns the `Authorization` header authenticating requests with the
-    /// token.
-    pub(crate) fn authorization(&self) -> HeaderValue {
-        let mut authorization =
-            HeaderValue::try_from(format!("Bearer {}", self.0))
-                .expect("tokens are visible ASCII");
-
-        authorization.set_sensitive(true);
-        authorization
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
 impl SharedToken {
-    /// Returns the `Authorization` header authenticating requests with the
-    /// current token.
-    pub(crate) fn authorization(&self) -> HeaderValue {
-        self.0.read().unwrap_or_else(PoisonError::into_inner).authorization()
-    }
-
     pub(crate) fn new(token: Token) -> Self {
         Self(Arc::new(RwLock::new(token)))
+    }
+
+    pub(crate) fn read(&self) -> RwLockReadGuard<'_, Token> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn update(&self, token: Token) {

@@ -3,20 +3,12 @@
 use core::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use reqwest::StatusCode;
+use http::StatusCode;
+use sub60_endpoint::DecodeError;
 use sub60_endpoints_api::auth_github_actions_token;
-use sub60_types::Endpoint;
-use sub60_types::body::{Json, WithMessage};
-use sub60_types::response::{
-    Decode,
-    DecodeError,
-    Statuses,
-    WithStatus,
-    WithStatusOf,
-};
 
+use crate::client::{ClientExt, RequestError, ResponseBodySuffix};
 use crate::context;
-use crate::real_cache::{ResponseBodySuffix, read_response};
 use crate::token::{InvalidTokenError, Token};
 
 const API_ORIGIN: &str = "https://api.sub60.dev";
@@ -92,8 +84,8 @@ pub(crate) enum FetchTokenError {
         body = ResponseBodySuffix(body),
     )]
     ExchangeResponse { status: StatusCode, body: String },
-    #[display("the API refused to exchange the job's OIDC token: {_0}")]
-    Rejected(auth_github_actions_token::Error),
+    #[display("the API refused to exchange the job's OIDC token: {error}")]
+    Rejected { status: StatusCode, error: auth_github_actions_token::Error },
     #[display("couldn't decode the response exchanging the job's OIDC token")]
     DecodeExchange(#[source] DecodeError),
     #[display("the cache gave an invalid token")]
@@ -130,43 +122,7 @@ impl RealTokenFetcher {
     }
 }
 
-impl context::TokenFetcher for RealTokenFetcher {
-    type Error = FetchTokenError;
-
-    async fn fetch(&self) -> Result<(Token, Option<Duration>), Self::Error> {
-        match self {
-            Self::Token(token) => Ok((token.clone(), None)),
-            Self::GitHubActions(github_actions) => github_actions
-                .fetch()
-                .await
-                .map(|(token, expires_in)| (token, Some(expires_in))),
-        }
-    }
-}
-
 impl GitHubActions {
-    async fn fetch(&self) -> Result<(Token, Duration), FetchTokenError> {
-        let mut retry_delays = EXCHANGE_RETRY_DELAYS.into_iter();
-
-        let response = loop {
-            match self.exchange().await {
-                Ok(response) => break response,
-                Err(err) if err.is_transient() => match retry_delays.next() {
-                    Some(delay) => tokio::time::sleep(delay).await,
-                    None => return Err(err),
-                },
-                Err(err) => return Err(err),
-            }
-        };
-
-        let token =
-            response.token.parse().map_err(FetchTokenError::InvalidToken)?;
-
-        let expires_at = Duration::from(response.expires_at);
-
-        Ok((token, expires_at.saturating_sub(unix_ts())))
-    }
-
     /// Requests the job's OIDC token, and exchanges it for one of the cache's.
     async fn exchange(
         &self,
@@ -195,39 +151,38 @@ impl GitHubActions {
             .map_err(FetchTokenError::ParseOidcToken)?
             .value;
 
-        let exchange_url = format!(
-            "{API_ORIGIN}{}",
-            auth_github_actions_token::Endpoint::PATH
-        );
-
-        let response = self
-            .client
-            .post(exchange_url)
-            .json(&auth_github_actions_token::Request { token: oidc_token })
+        let body = auth_github_actions_token::Request { token: oidc_token };
+        self.client
+            .endpoint::<auth_github_actions_token::Endpoint>(
+                API_ORIGIN,
+                auth_github_actions_token::Path,
+                body,
+            )
             .send()
             .await
-            .map_err(FetchTokenError::Exchange)?;
+            .map_err(Into::into)
+    }
 
-        let (parts, body) =
-            read_response(response).await.map_err(FetchTokenError::Exchange)?;
+    async fn fetch(&self) -> Result<(Token, Duration), FetchTokenError> {
+        let mut retry_delays = EXCHANGE_RETRY_DELAYS.into_iter();
 
-        match Result::<
-            <auth_github_actions_token::Endpoint as Endpoint>::Response,
-            <auth_github_actions_token::Endpoint as Endpoint>::Error,
-        >::decode(&parts, &body)
-        {
-            Ok(Ok(WithStatus(Json(response)))) => Ok(response),
-            Ok(Err(WithStatusOf(Json(WithMessage(error))))) => {
-                Err(FetchTokenError::Rejected(error))
-            },
-            Err(DecodeError::Status(status)) => {
-                Err(FetchTokenError::ExchangeResponse {
-                    status,
-                    body: String::from_utf8_lossy(&body).into_owned(),
-                })
-            },
-            Err(err) => Err(FetchTokenError::DecodeExchange(err)),
-        }
+        let response = loop {
+            match self.exchange().await {
+                Ok(response) => break response,
+                Err(err) if err.is_transient() => match retry_delays.next() {
+                    Some(delay) => tokio::time::sleep(delay).await,
+                    None => return Err(err),
+                },
+                Err(err) => return Err(err),
+            }
+        };
+
+        let token =
+            response.token.parse().map_err(FetchTokenError::InvalidToken)?;
+
+        let expires_at = Duration::from(response.expires_at);
+
+        Ok((token, expires_at.saturating_sub(unix_ts())))
     }
 }
 
@@ -237,14 +192,43 @@ impl FetchTokenError {
         match self {
             Self::RequestOidcToken(_) | Self::Exchange(_) => true,
             Self::OidcTokenResponse { status, .. }
-            | Self::ExchangeResponse { status, .. } => {
+            | Self::ExchangeResponse { status, .. }
+            | Self::Rejected { status, .. } => {
                 status.is_server_error()
                     || *status == StatusCode::TOO_MANY_REQUESTS
             },
-            Self::Rejected(error) => error.status().is_server_error(),
             Self::ParseOidcToken(_)
             | Self::DecodeExchange(_)
             | Self::InvalidToken(_) => false,
+        }
+    }
+}
+
+impl context::TokenFetcher for RealTokenFetcher {
+    type Error = FetchTokenError;
+
+    async fn fetch(&self) -> Result<(Token, Option<Duration>), Self::Error> {
+        match self {
+            Self::Token(token) => Ok((token.clone(), None)),
+            Self::GitHubActions(github_actions) => github_actions
+                .fetch()
+                .await
+                .map(|(token, expires_in)| (token, Some(expires_in))),
+        }
+    }
+}
+
+impl From<RequestError<auth_github_actions_token::Error>> for FetchTokenError {
+    fn from(error: RequestError<auth_github_actions_token::Error>) -> Self {
+        match error {
+            RequestError::Http { source, .. } => Self::Exchange(source),
+            RequestError::Decode { source, .. } => Self::DecodeExchange(source),
+            RequestError::Response { status, error: Some(error), .. } => {
+                Self::Rejected { status, error }
+            },
+            RequestError::Response { status, body, .. } => {
+                Self::ExchangeResponse { status, body }
+            },
         }
     }
 }

@@ -12,8 +12,6 @@ use nix_types::{
 };
 use sha2::{Digest, Sha256};
 use sub60_endpoints_cache::nar_multiparts_complete;
-use sub60_types::body::Json;
-use sub60_types::response::WithStatus;
 
 use crate::context::Cache;
 use crate::protocol::StoreDir;
@@ -24,11 +22,11 @@ use crate::token::SharedToken;
 pub(crate) struct NoopCache {}
 
 impl Cache for NoopCache {
-    type Error = Infallible;
-
     // Mirrors the real cache, so that both upload paths are exercised.
     const MAX_SINGLE_PART_NAR_SIZE: u64 =
         <RealCache as Cache>::MAX_SINGLE_PART_NAR_SIZE;
+
+    type Error = Infallible;
 
     async fn missing_narinfos(
         &self,
@@ -59,7 +57,7 @@ impl Cache for NoopCache {
             file_hash: Nix32Digest::new(sha256.finalize().into()),
         };
 
-        Ok(nar_multiparts_complete::Response::Created(WithStatus(Json(body))))
+        Ok(nar_multiparts_complete::Response::Created(body))
     }
 
     async fn upload_nar_single_part(

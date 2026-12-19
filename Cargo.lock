@@ -173,6 +173,7 @@ dependencies = [
  "sha2",
  "smallvec",
  "smol_str",
+ "sub60-endpoint",
  "sub60-endpoints-api",
  "sub60-endpoints-cache",
  "sub60-types",
@@ -1177,7 +1178,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 [[package]]
 name = "nix-types"
 version = "0.1.0"
-source = "git+https://github.com/sub60/types.git#1f55f3c7e05edce824c54f21f6e607c6ff32b6b5"
+source = "git+https://github.com/sub60/types#75ac0081f86db0da1118104fbbe9e5cdc3b8dcef"
 dependencies = [
  "base64",
  "cauchy",
@@ -1478,8 +1479,6 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
- "serde",
- "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -1885,16 +1884,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
+name = "sub60-endpoint"
+version = "0.1.0"
+source = "git+https://github.com/sub60/endpoints#ca86703b2e90368c2974ef65d038d151508ec2eb"
+dependencies = [
+ "bytes",
+ "cauchy",
+ "const_format",
+ "derive_more",
+ "http",
+ "percent-encoding",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sub60-endpoint-macros",
+ "sub60-types",
+]
+
+[[package]]
+name = "sub60-endpoint-macros"
+version = "0.1.0"
+source = "git+https://github.com/sub60/endpoints#ca86703b2e90368c2974ef65d038d151508ec2eb"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "sub60-endpoints-api"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#cb9f2acbe4de3dd7e3b9f66975033e460d50c6e2"
+source = "git+https://github.com/sub60/endpoints#ca86703b2e90368c2974ef65d038d151508ec2eb"
 dependencies = [
+ "bytes",
  "derive_more",
  "http",
  "nix-types",
  "schemars",
  "serde",
  "serde_with",
+ "sub60-endpoint",
  "sub60-types",
  "url",
 ]
@@ -1902,18 +1932,17 @@ dependencies = [
 [[package]]
 name = "sub60-endpoints-cache"
 version = "0.1.0"
-source = "git+https://github.com/sub60/endpoints.git#cb9f2acbe4de3dd7e3b9f66975033e460d50c6e2"
+source = "git+https://github.com/sub60/endpoints#ca86703b2e90368c2974ef65d038d151508ec2eb"
 dependencies = [
- "bytes",
  "cauchy",
  "derive_more",
  "http",
  "nix-types",
  "schemars",
  "serde",
- "serde_with",
  "smallvec",
  "smol_str",
+ "sub60-endpoint",
  "sub60-types",
  "url",
 ]
@@ -1921,35 +1950,18 @@ dependencies = [
 [[package]]
 name = "sub60-types"
 version = "0.1.0"
-source = "git+https://github.com/sub60/types.git#1f55f3c7e05edce824c54f21f6e607c6ff32b6b5"
+source = "git+https://github.com/sub60/types#75ac0081f86db0da1118104fbbe9e5cdc3b8dcef"
 dependencies = [
- "bytes",
  "cauchy",
- "const_format",
  "crc32fast",
  "derive_more",
- "http",
  "nix-types",
- "percent-encoding",
  "rand_core",
  "schemars",
  "serde",
- "serde_json",
- "serde_urlencoded",
  "serde_with",
  "sha2",
  "smol_str",
- "sub60-types-macros",
-]
-
-[[package]]
-name = "sub60-types-macros"
-version = "0.1.0"
-source = "git+https://github.com/sub60/types.git#1f55f3c7e05edce824c54f21f6e607c6ff32b6b5"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]

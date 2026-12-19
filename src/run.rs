@@ -13,6 +13,8 @@ use async_compat::Compat;
 use futures::Stream;
 use futures::stream::FusedStream;
 use smallvec::SmallVec;
+use sub60_endpoint::PathParams;
+use sub60_endpoints_cache::CachePath;
 use tokio::net::{UnixListener, UnixStream};
 
 #[cfg(not(feature = "sub60-cache"))]
@@ -33,7 +35,7 @@ use crate::real_token_fetcher::{
 use crate::tokio::{Tokio, TokioSpawner};
 use crate::{event_loop, token};
 
-const CACHE_ORIGIN: &str = "https://cache.sub60.dev";
+pub(crate) const CACHE_ORIGIN: &str = "https://cache.sub60.dev";
 
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
@@ -183,15 +185,17 @@ fn parse_upstream_caches(
 }
 
 impl RunArgs {
-    /// Returns the URL of the cache.
+    pub(crate) fn cache_path(&self) -> CachePath {
+        CachePath {
+            account: self.cache_args.account.clone(),
+            cache: self.cache_args.cache.clone(),
+        }
+    }
+
     pub(crate) fn cache_url(&self) -> url::Url {
-        let mut cache_url = url::Url::parse(CACHE_ORIGIN).expect("valid URL");
-        cache_url
-            .path_segments_mut()
-            .expect("cache URL can be a base")
-            .push(&self.cache_args.account)
-            .push(&self.cache_args.cache);
-        cache_url
+        let mut url = CACHE_ORIGIN.to_owned();
+        self.cache_path().write_path(&mut url);
+        url.parse().expect("valid cache URL")
     }
 }
 

@@ -1,4 +1,3 @@
-use core::fmt;
 use core::num::{NonZeroU16, NonZeroU64};
 use core::pin::pin;
 use core::str::FromStr;
@@ -9,12 +8,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::{Bytes, BytesMut};
 use futures::AsyncRead;
-use http::response::Parts;
+use http::{Method, StatusCode, header};
 use nix_types::{NarFileName, NarInfo, NarInfoFileName, StoreHash};
-use reqwest::{Method, StatusCode, header};
 use smallvec::SmallVec;
-use sub60_endpoints_cache::nar_multiparts_complete::Etag;
+use sub60_endpoint::{Content, DecodeError};
+use sub60_endpoints_cache::nar_get::NarBody;
 use sub60_endpoints_cache::{
+    CachePath,
     missing_narinfos,
     nar_multiparts,
     nar_multiparts_complete,
@@ -22,19 +22,24 @@ use sub60_endpoints_cache::{
     nar_put,
     narinfo_put,
 };
-use sub60_types::body::Json;
-use sub60_types::response::{Decode, DecodeError, WithStatus};
-use sub60_types::{AccountName, CacheName, Endpoint};
+use sub60_types::{AccountName, CacheName, Etag};
 
 use crate::async_read_ext::AsyncReadExt;
+use crate::client::{
+    ClientExt,
+    RequestBuilderExt,
+    RequestError,
+    ResponseBodySuffix,
+};
 use crate::context;
 use crate::protocol::StoreDir;
-use crate::run::RunArgs;
+use crate::run::{CACHE_ORIGIN, RunArgs};
 use crate::token::SharedToken;
 
 #[derive(Clone)]
 pub(crate) struct RealCache {
-    cache_url: url::Url,
+    origin: String,
+    path: CachePath,
     client: reqwest::Client,
 }
 
@@ -111,28 +116,7 @@ pub(crate) enum QuotedFromStrError<T> {
 
 struct Quoted<T>(T);
 
-pub(crate) struct ResponseBodySuffix<'a>(pub(crate) &'a str);
-
-trait RequestBuilderExt {
-    /// Sends the request, retrying it a few times on transport errors, 5xx,
-    /// and 429 responses.
-    ///
-    /// The request's body must not be a stream.
-    async fn send_with_retries(self) -> reqwest::Result<reqwest::Response>;
-}
-
-impl fmt::Display for ResponseBodySuffix<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            write!(formatter, ": {}", self.0)
-        }
-    }
-}
-
 impl RealCache {
-    /// TODO: docs.
     pub(crate) fn new(args: &RunArgs) -> Result<Self, RealCacheConnectError> {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
@@ -140,121 +124,11 @@ impl RealCache {
             .build()
             .map_err(RealCacheConnectError::BuildHttpClient)?;
 
-        Ok(Self { cache_url: args.cache_url(), client })
-    }
-
-    /// Initiates a multipart upload for a NAR of the given size.
-    async fn initiate_multipart_nar_upload(
-        &self,
-        token: &SharedToken,
-        nar_size: NonZeroU64,
-    ) -> Result<nar_multiparts::ResponseBody, CacheRequestError> {
-        let url = self.nar_multiparts_url();
-
-        let request = self
-            .client
-            .post(url.clone())
-            .header(header::AUTHORIZATION, token.authorization())
-            .json(&nar_multiparts::RequestBody { file_size: nar_size });
-
-        let WithStatus(Json(body)) =
-            send::<nar_multiparts::Endpoint>(request, url).await?;
-
-        Ok(body)
-    }
-
-    async fn complete_multipart_nar_upload(
-        &self,
-        token: &SharedToken,
-        upload_id: &nar_multiparts::UploadId,
-        etags: SmallVec<[Etag; 8]>,
-    ) -> Result<nar_multiparts_complete::Response, CacheRequestError> {
-        let url = self.nar_multiparts_complete_url(upload_id);
-
-        let request = self
-            .client
-            .post(url.clone())
-            .header(header::AUTHORIZATION, token.authorization())
-            .json(&nar_multiparts_complete::Request { etags });
-
-        send::<nar_multiparts_complete::Endpoint>(request, url).await
-    }
-
-    fn narinfo_url(&self, narinfo_filename: &NarInfoFileName) -> url::Url {
-        let mut url = self.cache_url.clone();
-        url.path_segments_mut()
-            .expect("cache URL can be a base")
-            .push(&narinfo_filename.to_string());
-        url
-    }
-
-    fn missing_narinfos_url(&self) -> url::Url {
-        let mut url = self.cache_url.clone();
-        url.path_segments_mut()
-            .expect("cache URL can be a base")
-            .push("missing-narinfos");
-        url
-    }
-
-    fn nar_multiparts_url(&self) -> url::Url {
-        let mut url = self.cache_url.clone();
-        url.path_segments_mut()
-            .expect("cache URL can be a base")
-            .push("nar-multiparts");
-        url
-    }
-
-    fn nar_multiparts_parts_url(
-        &self,
-        upload_id: &nar_multiparts::UploadId,
-    ) -> url::Url {
-        let mut url = self.nar_multiparts_url();
-        url.path_segments_mut()
-            .expect("URL can be a base")
-            .push(upload_id)
-            .push("parts");
-        url
-    }
-
-    fn nar_multiparts_complete_url(
-        &self,
-        upload_id: &nar_multiparts::UploadId,
-    ) -> url::Url {
-        let mut url = self.nar_multiparts_url();
-        url.path_segments_mut()
-            .expect("URL can be a base")
-            .push(upload_id)
-            .push("complete");
-        url
-    }
-
-    fn nar_url(&self, nar_file_name: &NarFileName) -> url::Url {
-        let mut url = self.cache_url.clone();
-        url.path_segments_mut()
-            .expect("cache URL can be a base")
-            .push("nar")
-            .push(&nar_file_name.to_string());
-        url
-    }
-
-    async fn request_part_urls(
-        &self,
-        token: &SharedToken,
-        upload_id: &nar_multiparts::UploadId,
-        part_numbers: SmallVec<[NonZeroU16; 8]>,
-    ) -> Result<nar_multiparts_parts::ResponseBody, CacheRequestError> {
-        let url = self.nar_multiparts_parts_url(upload_id);
-
-        let request = self
-            .client
-            .post(url.clone())
-            .header(header::AUTHORIZATION, token.authorization())
-            .json(&nar_multiparts_parts::RequestBody { part_numbers });
-
-        let WithStatus(Json(body)) =
-            send::<nar_multiparts_parts::Endpoint>(request, url).await?;
-
-        Ok(body)
+        Ok(Self {
+            origin: CACHE_ORIGIN.to_owned(),
+            path: args.cache_path(),
+            client,
+        })
     }
 
     async fn upload_nar_part(
@@ -306,21 +180,21 @@ impl RealCache {
         &self,
         token: &SharedToken,
         nar_size: NonZeroU64,
-        initiate_body: &nar_multiparts::ResponseBody,
+        upload: &nar_multiparts::Response,
         nar_bytes: impl AsyncRead + Send + 'static,
     ) -> Result<SmallVec<[Etag; 8]>, CacheRequestError> {
-        let part_size = initiate_body.part_size.get() as usize;
+        let part_size = upload.part_size.get() as usize;
 
         // The cache only gives out URLs for the parts the NAR's size has.
         let num_parts = u16::try_from(
-            nar_size.get().div_ceil(initiate_body.part_size.get().into()),
+            nar_size.get().div_ceil(upload.part_size.get().into()),
         )
         .map_err(|_| CacheRequestError::TooManyNarParts)?;
 
         let mut part_urls =
-            initiate_body.parts_urls.iter().cloned().collect::<VecDeque<_>>();
+            upload.parts_urls.iter().cloned().collect::<VecDeque<_>>();
 
-        let mut urls_expiration_ts = initiate_body.expiration_ts;
+        let mut urls_expiration_ts = upload.expiration_ts;
 
         let mut nar_bytes = pin!(nar_bytes);
         let mut etags = SmallVec::new();
@@ -339,17 +213,28 @@ impl RealCache {
             }
 
             if part_urls.is_empty() {
-                let new_part_numbers = (part_number.get()..=num_parts)
+                let part_numbers = (part_number.get()..=num_parts)
                     .take(4)
                     .filter_map(NonZeroU16::new)
-                    .collect::<SmallVec<_>>();
+                    .collect();
+
+                let path = nar_multiparts_parts::Path {
+                    cache: self.path.clone(),
+                    upload_id: upload.upload_id.clone(),
+                };
+                let body = nar_multiparts_parts::Request { part_numbers };
+
                 let parts = self
-                    .request_part_urls(
-                        token,
-                        &initiate_body.upload_id,
-                        new_part_numbers,
+                    .client
+                    .endpoint::<nar_multiparts_parts::Endpoint>(
+                        &self.origin,
+                        path,
+                        body,
                     )
+                    .authenticate(token)
+                    .send_with_retries()
                     .await?;
+
                 part_urls.extend(parts.urls);
                 urls_expiration_ts = parts.expiration_ts;
             }
@@ -425,72 +310,37 @@ fn s3_error_message(xml: &str) -> Option<&str> {
     Some(&xml[start..start + len])
 }
 
-pub(crate) async fn read_response(
-    response: reqwest::Response,
-) -> reqwest::Result<(Parts, Bytes)> {
-    let (mut parts, ()) = http::Response::new(()).into_parts();
-    parts.status = response.status();
-    parts.headers = response.headers().clone();
-    let body = response.bytes().await?;
-    Ok((parts, body))
-}
-
-async fn send<E>(
-    request: reqwest::RequestBuilder,
-    url: url::Url,
-) -> Result<E::Response, CacheRequestError>
-where
-    E: Endpoint<Response: Decode>,
-{
-    let http_error =
-        |source| CacheRequestError::HttpRequest { method: E::METHOD, source };
-
-    let response = request.send_with_retries().await.map_err(http_error)?;
-
-    let (parts, body) = read_response(response).await.map_err(http_error)?;
-
-    E::Response::decode(&parts, &body).map_err(|source| match source {
-        DecodeError::Status(status) => CacheRequestError::UnexpectedResponse {
-            method: E::METHOD,
-            status,
-            url,
-            body: String::from_utf8_lossy(&body).into_owned(),
-        },
-        source => {
-            CacheRequestError::DecodeResponse { method: E::METHOD, url, source }
-        },
-    })
-}
-
 impl context::Cache for RealCache {
-    type Error = CacheRequestError;
-
     // The size of the cache's multipart parts.
     const MAX_SINGLE_PART_NAR_SIZE: u64 = 16 * 1024 * 1024;
+
+    type Error = CacheRequestError;
 
     async fn missing_narinfos(
         &self,
         token: &SharedToken,
         store_hashes: &[StoreHash],
     ) -> Result<Vec<StoreHash>, Self::Error> {
-        let url = self.missing_narinfos_url();
-
         let mut missing = Vec::new();
 
         for chunk in store_hashes.chunks(missing_narinfos::MAX_STORE_HASHES) {
-            let request = self
+            let path = missing_narinfos::Path { cache: self.path.clone() };
+            let body = missing_narinfos::Request(
+                missing_narinfos::StoreHashes(chunk.to_vec()),
+            );
+
+            let missing_narinfos::Response(hashes) = self
                 .client
-                .post(url.clone())
-                .header(header::AUTHORIZATION, token.authorization())
-                .body(
-                    missing_narinfos::StoreHashes(chunk.to_vec()).to_string(),
-                );
+                .endpoint::<missing_narinfos::Endpoint>(
+                    &self.origin,
+                    path,
+                    body,
+                )
+                .authenticate(token)
+                .send_with_retries()
+                .await?;
 
-            let WithStatus(missing_narinfos::StoreHashes(chunk_missing)) =
-                send::<missing_narinfos::Endpoint>(request, url.clone())
-                    .await?;
-
-            missing.extend(chunk_missing);
+            missing.extend(hashes.0);
         }
 
         Ok(missing)
@@ -502,19 +352,35 @@ impl context::Cache for RealCache {
         nar_size: NonZeroU64,
         nar_bytes: impl AsyncRead + Send + 'static,
     ) -> Result<nar_multiparts_complete::Response, Self::Error> {
-        let initiate_body =
-            self.initiate_multipart_nar_upload(token, nar_size).await?;
+        let path = nar_multiparts::Path { cache: self.path.clone() };
+        let body = nar_multiparts::Request { file_size: nar_size };
 
-        let etags = self
-            .upload_nar_parts(token, nar_size, &initiate_body, nar_bytes)
+        let upload = self
+            .client
+            .endpoint::<nar_multiparts::Endpoint>(&self.origin, path, body)
+            .authenticate(token)
+            .send_with_retries()
             .await?;
 
-        self.complete_multipart_nar_upload(
-            token,
-            &initiate_body.upload_id,
-            etags,
-        )
-        .await
+        let etags =
+            self.upload_nar_parts(token, nar_size, &upload, nar_bytes).await?;
+
+        let path = nar_multiparts_complete::Path {
+            cache: self.path.clone(),
+            upload_id: upload.upload_id,
+        };
+        let body = nar_multiparts_complete::Request { etags };
+
+        self.client
+            .endpoint::<nar_multiparts_complete::Endpoint>(
+                &self.origin,
+                path,
+                body,
+            )
+            .authenticate(token)
+            .send_with_retries()
+            .await
+            .map_err(Into::into)
     }
 
     async fn upload_nar_single_part(
@@ -524,18 +390,19 @@ impl context::Cache for RealCache {
         nar_bytes: Vec<u8>,
     ) -> Result<u64, Self::Error> {
         let nar_size = nar_bytes.len() as u64;
+        let path = nar_put::Path { cache: self.path.clone(), nar_file_name };
+        let body = NarBody(Bytes::from(nar_bytes));
 
-        let url = self.nar_url(&nar_file_name);
-
-        let request = self
+        let response = self
             .client
-            .put(url.clone())
-            .header(header::AUTHORIZATION, token.authorization())
-            .body(nar_bytes);
+            .endpoint::<nar_put::Endpoint<Bytes>>(&self.origin, path, body)
+            .authenticate(token)
+            .send_with_retries()
+            .await?;
 
-        Ok(match send::<nar_put::Endpoint>(request, url).await? {
-            nar_put::Response::Created(_) => nar_size,
-            nar_put::Response::AlreadyExists(_) => 0,
+        Ok(match response {
+            nar_put::Response::Created => nar_size,
+            nar_put::Response::AlreadyExists => 0,
         })
     }
 
@@ -545,52 +412,49 @@ impl context::Cache for RealCache {
         narinfo_filename: NarInfoFileName,
         narinfo: NarInfo<(), StoreDir>,
     ) -> Result<u64, Self::Error> {
-        let narinfo = narinfo.with_url("").to_string();
+        let path = narinfo_put::Path {
+            cache: self.path.clone(),
+            narinfo_file_name: narinfo_filename,
+        };
 
-        let narinfo_size = narinfo.len() as u64;
-
-        let url = self.narinfo_url(&narinfo_filename);
-
-        let request = self
+        // We serialize the NARInfo here because NarInfoBody assumes /nix/store
+        // and we need to preserve the actual store path.
+        let body = narinfo.with_url("").to_string();
+        let size = body.len() as u64;
+        let body = Content {
+            media_type: "text/x-nix-narinfo",
+            value: Bytes::from(body),
+        };
+        let response = self
             .client
-            .put(url.clone())
-            .header(header::AUTHORIZATION, token.authorization())
-            .body(narinfo);
+            .endpoint_with_encoded_body::<narinfo_put::Endpoint>(
+                &self.origin,
+                path,
+                Some(body),
+            )
+            .authenticate(token)
+            .send_with_retries()
+            .await?;
 
-        Ok(match send::<narinfo_put::Endpoint>(request, url).await? {
-            narinfo_put::Response::Created(_) => narinfo_size,
-            narinfo_put::Response::AlreadyExists(_) => 0,
+        Ok(match response {
+            narinfo_put::Response::Created => size,
+            narinfo_put::Response::AlreadyExists => 0,
         })
     }
 }
 
-impl RequestBuilderExt for reqwest::RequestBuilder {
-    async fn send_with_retries(self) -> reqwest::Result<reqwest::Response> {
-        let mut retry_delays = [1, 2, 4].map(Duration::from_secs).into_iter();
-        let mut request = self;
-
-        loop {
-            let next_request =
-                request.try_clone().expect("the request's body isn't a stream");
-
-            let result = request.send().await;
-
-            let is_transient = match &result {
-                Ok(response) => {
-                    response.status().is_server_error()
-                        || response.status() == StatusCode::TOO_MANY_REQUESTS
-                },
-                // Every error sending a request is a transport error, except
-                // building it.
-                Err(err) => !err.is_builder(),
-            };
-
-            match retry_delays.next() {
-                Some(delay) if is_transient => tokio::time::sleep(delay).await,
-                _ => return result,
-            }
-
-            request = next_request;
+impl From<RequestError<StatusCode>> for CacheRequestError {
+    fn from(error: RequestError<StatusCode>) -> Self {
+        match error {
+            RequestError::Http { method, source } => {
+                Self::HttpRequest { method, source }
+            },
+            RequestError::Decode { method, url, source } => {
+                Self::DecodeResponse { method, url, source }
+            },
+            RequestError::Response { method, url, status, body, .. } => {
+                Self::UnexpectedResponse { method, url, status, body }
+            },
         }
     }
 }
@@ -655,9 +519,11 @@ mod tests {
         });
 
         let cache = RealCache {
-            cache_url: format!("http://{addr}/namespace/cache")
-                .parse()
-                .unwrap(),
+            origin: format!("http://{addr}"),
+            path: CachePath {
+                account: "namespace".parse().unwrap(),
+                cache: "cache".parse().unwrap(),
+            },
             client: reqwest::Client::new(),
         };
 
@@ -714,7 +580,7 @@ mod tests {
     fn client_errors_are_not_retried() {
         Tokio::new().block_on(async {
             let (cache, num_connections) = serve(vec![
-                Some(("400 Bad Request", "")),
+                Some(("400 Bad Request", "invalid hash")),
                 Some(("200 OK", "")),
             ])
             .await;
@@ -726,8 +592,9 @@ mod tests {
                 result,
                 Err(CacheRequestError::UnexpectedResponse {
                     status: StatusCode::BAD_REQUEST,
+                    body,
                     ..
-                })
+                }) if body == "invalid hash"
             ));
             assert_eq!(num_connections.load(atomic::Ordering::Relaxed), 1);
         });
